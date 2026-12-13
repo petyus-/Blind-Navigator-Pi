@@ -56,6 +56,8 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
+# lgpio creates its notify pipe '.lgd-nfyN' in the CWD; without a writable WorkingDirectory the service crash-loops
+WorkingDirectory=/home/pi/blind-nav
 ExecStart=/usr/bin/python3 /usr/local/bin/blindnav.py
 Restart=always
 RestartSec=5
