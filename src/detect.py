@@ -14,6 +14,8 @@ Test mode (no camera): python3 detect.py --test /path/to.jpg
 import os
 import sys
 import time
+import shutil
+import subprocess
 
 # ------------------------- config -------------------------
 CONF_PATH = "/etc/blindnav.conf"
@@ -86,6 +88,22 @@ def open_capture():
     return cap
 
 
+FRAME_PATH = "/dev/shm/blindnav_frame.jpg"
+
+
+def use_still_grab():
+    """On Bookworm the CSI camera is not a V4L2 capture device, so cv2.VideoCapture
+    returns no frames. rpicam-jpeg (libcamera) works; one still per loop is enough at 1 fps."""
+    return shutil.which("rpicam-jpeg") is not None
+
+
+def grab_still():
+    r = subprocess.run(["rpicam-jpeg", "-o", FRAME_PATH, "--width", "640", "--height", "480",
+                        "-n", "--timeout", "700"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+    return r.returncode == 0 and os.path.exists(FRAME_PATH)
+
+
 def main_test(photo):
     cfg = read_conf()
     from ultralytics import YOLO
@@ -115,15 +133,22 @@ def main_loop():
     import cv2
     import blindnav  # reuse speak_text_via_server for TTS
     model = YOLO("yolov8n.pt")
-    cap = open_capture()
+    still = use_still_grab()
+    cap = None if still else open_capture()
     last = {}   # name -> (dist_class, spoken_time)
     print("detect loop ready (fps=%s, conf=%s, imgsz=%s)" %
           (cfg["DETECT_FPS"], cfg["CONF"], cfg["IMGZ"]), flush=True)
     while True:
-        ok, frame = cap.read()
+        if still:
+            ok = grab_still()
+            frame = cv2.imread(FRAME_PATH) if ok else None
+            ok = frame is not None
+        else:
+            ok, frame = cap.read()
         if not ok:
             time.sleep(1)
-            cap = open_capture()
+            if not still:
+                cap = open_capture()
             continue
         res = model(frame, imgsz=int(cfg["IMGZ"]), conf=float(cfg["CONF"]),
                     verbose=False)[0]
